@@ -1,0 +1,23 @@
+# --- Core Orchestration & UI ---
+langchain>=0.3.0
+langchain-openai>=0.3.0
+langchain-experimental>=0.3.0
+streamlit>=1.40.0
+python-dotenv>=1.0.1
+
+# --- Google Gemini 2026 SDK ---
+google-genai>=1.0.0
+google-cloud-aiplatform>=1.82.0
+
+# --- Search & Tools ---
+tavily-python>=0.5.0
+langchain-tavily>=0.1.0
+
+# --- Data Analysis (Compatible Version) ---
+# Downgraded to 2.2.x because Streamlit does not support 3.0.0 yet
+pandas>=2.2.0,<3.0.0
+numpy>=1.26.0,<3.0.0
+
+# --- Utility ---
+Pillow>=10.0.0
+requests>=2.31.0
