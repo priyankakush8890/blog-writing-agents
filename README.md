@@ -1,41 +1,255 @@
-# 🚀 Multi-Agent Blog Strategist: An Orchestrator-Worker System
+# 🚀 Multi-Agent AI Blog Writing System with Hybrid RAG
 
-This project is a production-grade AI Agent system built with **LangGraph**. It goes beyond simple prompting by implementing a **Planning-based Architecture** that mimics a real-world content marketing team. The agent doesn't just write; it researches, plans, executes parallel tasks, and self-corrects.
-
----
-
-## 🏗️ The Architecture: Orchestrator-Worker
-This system utilizes the **Orchestrator–Worker design pattern**, consisting of:
-
-* **The Planner (Orchestrator):** Analyzes the user prompt and breaks it down into structured sub-tasks.
-* **The Router:** Dynamically decides when to trigger internet research vs. creative writing.
-* **Worker Agents:** Specialized nodes that handle **Tavily-powered research**, content drafting, and **Gemini 3** image generation.
-* **The Reducer:** Collects parallel outputs and synthesizes them into a cohesive, high-quality blog post with automatic citations.
+A production-grade **Multi-Agent AI Blog Writing System** built using **LangGraph**, **LangChain**, and **Hybrid Retrieval-Augmented Generation (RAG)**. The system intelligently combines a local knowledge base with live web search to generate accurate, well-structured, and context-aware technical blogs. It also automatically generates relevant AI images and embeds them into the generated blog.
 
 ---
 
-## 🌟 Key Features
-* **Planning-based Execution:** Uses a state-based graph to plan the blog structure before writing a single word.
-* **AI-Native Research:** Integrated with **Tavily Search** for real-time, factual accuracy and automatic citations.
-* **Parallel Processing:** Speeds up generation by running research and image prompting in parallel sub-tasks.
-* **Multimodal Integration:** Automatically generates context-aware images using **Google Gemini** to accompany the text.
-* **Streamlit UI:** A clean, interview-ready interface for monitoring the agent's "thought process" in real-time.
+# 🌟 Features
+
+- 🤖 Multi-Agent workflow using LangGraph
+- 📚 Hybrid RAG (Knowledge Base + Live Web Search)
+- 📄 PDF Knowledge Base with FAISS Vector Database
+- 🔍 HuggingFace Sentence Transformer Embeddings
+- 🌐 Tavily-powered Real-Time Web Research
+- 📝 AI Blog Planning and Parallel Content Generation
+- 🖼️ Automatic AI Image Generation with Context-Aware Placement
+- 🖼️ Automatic Image Captions and Alt Text
+- 📑 Markdown Blog Generation
+- 📌 Open Book, Closed Book and Hybrid Generation Modes
+- 🖥️ Interactive Streamlit Interface
+- 📊 Real-time Agent Execution Logs
 
 ---
 
-## 🛠️ Tech Stack
-* **Framework:** [LangGraph](https://www.langchain.com/langgraph) (State Management & Orchestration)
-* **Orchestration:** [LangChain](https://www.langchain.com/)
-* **Models:** OpenAI GPT-4o / Gemini 3 Pro (for reasoning), gemini-3-flash-preview(for image generation)
-* **Tools:** Tavily AI (Web Research)
-* **Frontend:** Streamlit
-* **Language:** Python 3.11+
+# 🔥 Project Highlights
+
+- Developed a **production-style Multi-Agent AI system** using LangGraph.
+- Implemented **Hybrid Retrieval-Augmented Generation (Hybrid RAG)** by combining local PDF knowledge retrieval with live web search.
+- Built a **parallel content generation pipeline** using multiple worker agents.
+- Implemented **FAISS Vector Search** with HuggingFace Sentence Transformer embeddings.
+- Automatically generates **AI images** based on blog content and inserts them into the final blog.
+- Supports **Closed Book**, **Open Book**, and **Hybrid** blog generation.
+- Produces well-structured Markdown blogs ready for publishing.
 
 ---
 
-## 🚀 Quick Start
+# 🏗️ System Architecture
 
-### 1. Clone the repository
+The project follows the **Orchestrator–Worker Design Pattern**.
+
+```
+                        User Topic
+                             │
+                             ▼
+                        Router Agent
+                             │
+         ┌───────────────────┴───────────────────┐
+         │                                       │
+         ▼                                       ▼
+   Knowledge Base (FAISS)              Tavily Web Search
+         │                                       │
+         └───────────────────┬───────────────────┘
+                             ▼
+                     Orchestrator Agent
+                             │
+                             ▼
+                  Parallel Worker Agents
+                             │
+                             ▼
+                      Reducer Agent
+                             │
+                             ▼
+            Image Planning & Generation Agent
+                             │
+                             ▼
+       Final Markdown Blog + AI Generated Images
+```
+
+---
+
+# 🧠 Multi-Agent Workflow
+
+## Router Agent
+
+- Determines whether the query should use:
+  - Closed Book Mode
+  - Open Book Mode
+  - Hybrid RAG Mode
+
+---
+
+## RAG Agent
+
+- Retrieves relevant information from the local knowledge base.
+- Uses FAISS similarity search.
+- Generates contextual information using HuggingFace embeddings.
+
+---
+
+## Research Agent
+
+- Searches the web using Tavily Search.
+- Collects recent and relevant information.
+- Provides evidence for factual blog generation.
+
+---
+
+## Orchestrator Agent
+
+- Creates the overall blog plan.
+- Splits the blog into multiple independent writing tasks.
+
+---
+
+## Worker Agents
+
+- Generate blog sections in parallel.
+- Use retrieved knowledge and web evidence.
+- Produce structured Markdown content.
+
+---
+
+## Reducer Agent
+
+- Combines all generated sections.
+- Produces a coherent, high-quality final blog.
+
+---
+
+## Image Planning & Generation Agent
+
+- Determines where images should appear.
+- Generates image prompts.
+- Creates AI-generated images.
+- Inserts generated images into the final Markdown blog with captions and alt text.
+
+---
+
+# 🛠️ Tech Stack
+
+## Frameworks
+
+- LangGraph
+- LangChain
+
+---
+
+## Large Language Models
+
+- Google Gemini
+- Groq Llama 3.3 70B
+
+---
+
+## Retrieval
+
+- Hybrid RAG
+- FAISS Vector Store
+- HuggingFace Embeddings
+- Sentence Transformers
+
+---
+
+## Web Search
+
+- Tavily Search API
+
+---
+
+## Image Generation
+
+- Google Gemini Image Generation
+
+---
+
+## Frontend
+
+- Streamlit
+
+---
+
+## Language
+
+- Python 3.13
+
+---
+
+
+# 🚀 Quick Start
+
+## 1. Clone Repository
+
 ```bash
-git clone [https://github.com/priyankakush8890/blog-writing-agents.git](https://github.com/priyankakush8890/blog-writing-agents.git)
+git clone https://github.com/priyankakush8890/blog-writing-agents.git
+
 cd blog-writing-agents
+```
+
+---
+
+## 2. Create Virtual Environment
+
+```bash
+python -m venv venv
+```
+
+### Windows
+
+```bash
+venv\Scripts\activate
+```
+
+## 3. Install Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+---
+
+## 4. Configure Environment Variables
+
+Create a `.env` file.
+
+```env
+GOOGLE_API_KEY=YOUR_GOOGLE_API_KEY
+GROQ_API_KEY=YOUR_GROQ_API_KEY
+TAVILY_API_KEY=YOUR_TAVILY_API_KEY
+```
+
+---
+
+## 5. Build the FAISS Vector Database
+
+```bash
+python rag/build_vector_db.py
+```
+
+---
+
+## 6. Launch the Application
+
+```bash
+streamlit run bwa_frontend.py
+```
+
+---
+
+# 📚 Knowledge Base
+
+The system indexes PDF documents using:
+
+- Recursive Character Text Splitter
+- HuggingFace Sentence Transformers
+- FAISS Vector Store
+
+Example knowledge sources include:
+
+- Django
+- FastAPI
+- LangGraph
+- Retrieval-Augmented Generation (RAG)
+
+---
+
+
