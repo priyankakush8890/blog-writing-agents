@@ -12,8 +12,9 @@ from pydantic import BaseModel, Field
 from langgraph.graph import StateGraph, START, END
 from langgraph.types import Send
 
-from langchain_openai import ChatOpenAI
+from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
+from rag.retriever import retrieve_documents
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -87,6 +88,7 @@ class GlobalImagePlan(BaseModel):
 
 class State(TypedDict):
     topic: str
+    rag_context: str
 
     # routing / research
     mode: str
@@ -113,16 +115,12 @@ class State(TypedDict):
 # -----------------------------
 # 2) LLM
 # -----------------------------
-llm = ChatOpenAI(
-    # Use the full OpenRouter model path
-    model="openai/gpt-4o-mini", 
-    
-    # Direct the traffic to OpenRouter instead of OpenAI
-    openai_api_base="https://openrouter.ai/api/v1",
-    
-    # Provide your OpenRouter key
-    openai_api_key=os.getenv("OPENAI_API_KEY"),
-    max_tokens=8000
+llm = ChatGroq(
+    model="llama-3.3-70b-versatile",
+    api_key=os.getenv("GROQ_API_KEY"),
+    max_tokens=1500,
+    temperature=0.4,
+    max_retries=3,      # ← built-in retry on rate limit
 )
 
 # -----------------------------
@@ -214,15 +212,31 @@ Rules:
 """
 
 def research_node(state: State) -> dict:
-    queries = (state.get("queries") or [])[:10]
+    # Limit number of search queries
+    queries = (state.get("queries") or [])[:3]
+
     raw: List[dict] = []
+
+    # Collect only top 2 results per query
     for q in queries:
-        raw.extend(_tavily_search(q, max_results=6))
+        raw.extend(_tavily_search(q, max_results=2))
 
     if not raw:
         return {"evidence": []}
 
+    # Keep only the most useful fields to reduce token usage
+    condensed_results = []
+
+    for item in raw[:6]:
+        condensed_results.append({
+            "title": item.get("title", ""),
+            "url": item.get("url", ""),
+            "content": item.get("content", "")[:500],   # limit content
+            "published_date": item.get("published_date", "")
+        })
+
     extractor = llm.with_structured_output(EvidencePack)
+
     pack = extractor.invoke(
         [
             SystemMessage(content=RESEARCH_SYSTEM),
@@ -230,24 +244,41 @@ def research_node(state: State) -> dict:
                 content=(
                     f"As-of date: {state['as_of']}\n"
                     f"Recency days: {state['recency_days']}\n\n"
-                    f"Raw results:\n{raw}"
+                    f"Raw results:\n{condensed_results}"
                 )
             ),
         ]
     )
 
     dedup = {}
+
     for e in pack.evidence:
         if e.url:
             dedup[e.url] = e
+
     evidence = list(dedup.values())
 
     if state.get("mode") == "open_book":
         as_of = date.fromisoformat(state["as_of"])
         cutoff = as_of - timedelta(days=int(state["recency_days"]))
-        evidence = [e for e in evidence if (d := _iso_to_date(e.published_at)) and d >= cutoff]
 
-    return {"evidence": evidence}
+        evidence = [
+            e
+            for e in evidence
+            if (d := _iso_to_date(e.published_at)) and d >= cutoff
+        ]
+
+    return {
+        "evidence": evidence
+    }
+
+def rag_node(state: State) -> dict:
+
+    context = retrieve_documents(state["topic"])
+
+    return {
+        "rag_context": context
+    }
 
 # -----------------------------
 # 5) Orchestrator (Plan)
@@ -274,6 +305,7 @@ def orchestrator_node(state: State) -> dict:
     planner = llm.with_structured_output(Plan)
     mode = state.get("mode", "closed_book")
     evidence = state.get("evidence", [])
+    rag_context = state.get("rag_context", "")
 
     forced_kind = "news_roundup" if mode == "open_book" else None
 
@@ -286,7 +318,11 @@ def orchestrator_node(state: State) -> dict:
                     f"Mode: {mode}\n"
                     f"As-of: {state['as_of']} (recency_days={state['recency_days']})\n"
                     f"{'Force blog_kind=news_roundup' if forced_kind else ''}\n\n"
-                    f"Evidence:\n{[e.model_dump() for e in evidence][:16]}"
+                    f"RAG Knowledge Base:\n"
+                    f"{rag_context}\n\n"
+
+                    f"Evidence (Latest Web Results):\n"
+                    f"{[e.model_dump() for e in evidence][:16]}"
                 )
             ),
         ]
@@ -308,6 +344,7 @@ def fanout(state: State):
             {
                 "task": task.model_dump(),
                 "topic": state["topic"],
+                "rag_context": state.get("rag_context", ""),
                 "mode": state["mode"],
                 "as_of": state["as_of"],
                 "recency_days": state["recency_days"],
@@ -346,9 +383,12 @@ Code:
 def worker_node(payload: dict) -> dict:
     task = Task(**payload["task"])
     plan = Plan(**payload["plan"])
+
+    rag_context = payload.get("rag_context", "")
     evidence = [EvidenceItem(**e) for e in payload.get("evidence", [])]
 
     bullets_text = "\n- " + "\n- ".join(task.bullets)
+
     evidence_text = "\n".join(
         f"- {e.title} | {e.url} | {e.published_at or 'date:unknown'}"
         for e in evidence[:20]
@@ -367,6 +407,7 @@ def worker_node(payload: dict) -> dict:
                     f"Topic: {payload['topic']}\n"
                     f"Mode: {payload.get('mode')}\n"
                     f"As-of: {payload.get('as_of')} (recency_days={payload.get('recency_days')})\n\n"
+
                     f"Section title: {task.title}\n"
                     f"Goal: {task.goal}\n"
                     f"Target words: {task.target_words}\n"
@@ -374,8 +415,14 @@ def worker_node(payload: dict) -> dict:
                     f"requires_research: {task.requires_research}\n"
                     f"requires_citations: {task.requires_citations}\n"
                     f"requires_code: {task.requires_code}\n"
+
                     f"Bullets:{bullets_text}\n\n"
-                    f"Evidence (ONLY cite these URLs):\n{evidence_text}\n"
+
+                    f"Knowledge Base (RAG):\n"
+                    f"{rag_context}\n\n"
+
+                    f"Evidence (ONLY cite these URLs):\n"
+                    f"{evidence_text}\n"
                 )
             ),
         ]
@@ -397,91 +444,121 @@ def merge_content(state: State) -> dict:
     return {"merged_md": merged_md}
 
 
-DECIDE_IMAGES_SYSTEM = """You are an expert technical editor.
-Decide if images/diagrams are needed for THIS blog.
+DECIDE_IMAGES_SYSTEM = """
+You are an expert technical editor.
+
+Your task is to improve technical blogs by inserting image placeholders.
 
 Rules:
-- Max 3 images total.
-- Each image must materially improve understanding (diagram/flow/table-like visual).
-- Insert placeholders exactly: [[IMAGE_1]], [[IMAGE_2]], [[IMAGE_3]].
-- If no images needed: md_with_placeholders must equal input and images=[].
-- Avoid decorative images; prefer technical diagrams with short labels.
-Return strictly GlobalImagePlan.
+
+• Generate 1–3 images.
+• Only create diagrams.
+• Never generate photos.
+• Insert placeholders:
+[[IMAGE_1]]
+[[IMAGE_2]]
+
+Return ONLY valid JSON.
+
+Schema:
+
+{
+ "md_with_placeholders":"",
+ "images":[
+   {
+      "placeholder":"",
+      "filename":"",
+      "alt":"",
+      "caption":"",
+      "prompt":"",
+      "size":"1024x1024",
+      "quality":"medium"
+   }
+ ]
+}
+
+Do not explain anything.
+
+Return JSON only.
 """
 
-def decide_images(state: State) -> dict:
-    planner = llm.with_structured_output(GlobalImagePlan)
-    merged_md = state["merged_md"]
-    plan = state["plan"]
-    assert plan is not None
+import json
 
-    image_plan = planner.invoke(
+def decide_images(state: State) -> dict:
+
+    response = llm.invoke(
         [
             SystemMessage(content=DECIDE_IMAGES_SYSTEM),
             HumanMessage(
-                content=(
-                    f"Blog kind: {plan.blog_kind}\n"
-                    f"Topic: {state['topic']}\n\n"
-                    "Insert placeholders + propose image prompts.\n\n"
-                    f"{merged_md}"
-                )
-            ),
+                content=f"""
+Topic:
+{state["topic"]}
+
+Blog:
+
+{state["merged_md"]}
+
+Return ONLY valid JSON.
+
+Example:
+
+{{
+  "md_with_placeholders":"...",
+  "images":[
+    {{
+      "placeholder":"[[IMAGE_1]]",
+      "filename":"architecture.png",
+      "alt":"Architecture Diagram",
+      "caption":"Overall Workflow",
+      "prompt":"Professional software architecture diagram showing ...",
+      "size":"1024x1024",
+      "quality":"medium"
+    }}
+  ]
+}}
+"""
+            )
         ]
     )
 
+    text = response.content.strip()
+
+    text = text.replace("```json", "").replace("```", "").strip()
+
+    data = json.loads(text)
+
+    plan = GlobalImagePlan.model_validate(data)
+
     return {
-        "md_with_placeholders": image_plan.md_with_placeholders,
-        "image_specs": [img.model_dump() for img in image_plan.images],
+        "md_with_placeholders": plan.md_with_placeholders,
+        "image_specs": [img.model_dump() for img in plan.images],
     }
 
-
-
 def _gemini_generate_image_bytes(prompt: str) -> bytes:
-    """
-    Returns raw image bytes generated by Gemini.
-    Requires: pip install google-genai
-    Env var: GOOGLE_API_KEY
-    """
+    import os
     from google import genai
     from google.genai import types
 
-    api_key = os.environ.get("GOOGLE_API_KEY")
+    api_key = os.getenv("GOOGLE_API_KEY")
     if not api_key:
-        raise RuntimeError("GOOGLE_API_KEY is not set.")
+        raise RuntimeError("GOOGLE_API_KEY not found.")
 
     client = genai.Client(api_key=api_key)
 
-    resp = client.models.generate_content(
-        model="gemini-3-flash-preview",
+    response = client.models.generate_content(
+        model="gemini-3.1-flash-image",
         contents=prompt,
         config=types.GenerateContentConfig(
-            response_modalities=["IMAGE"],
-            safety_settings=[
-                types.SafetySetting(
-                    category="HARM_CATEGORY_DANGEROUS_CONTENT",
-                    threshold="BLOCK_ONLY_HIGH",
-                )
-            ],
+            response_modalities=["IMAGE"]
         ),
     )
 
-    # Depending on SDK version, parts may hang off resp.candidates[0].content.parts
-    parts = getattr(resp, "parts", None)
-    if not parts and getattr(resp, "candidates", None):
-        try:
-            parts = resp.candidates[0].content.parts
-        except Exception:
-            parts = None
+    for part in response.parts:
+        if part.inline_data is not None:
+            return part.inline_data.data
 
-    if not parts:
-        raise RuntimeError("No image content returned (safety/quota/SDK change).")
+    raise RuntimeError("No image returned.")
 
-    for part in parts:
-        inline = getattr(part, "inline_data", None)
-        if inline and getattr(inline, "data", None):
-            return inline.data
-
-    raise RuntimeError("No inline image bytes found in response.")
 
 def _safe_slug(title: str) -> str:
     s = title.strip().lower()
@@ -497,7 +574,7 @@ def generate_and_place_images(state: State) -> dict:
     md = state.get("md_with_placeholders") or state["merged_md"]
     image_specs = state.get("image_specs", []) or []
 
-    # If no images requested, just write merged markdown
+    # No images required
     if not image_specs:
         filename = f"{_safe_slug(plan.blog_title)}.md"
         Path(filename).write_text(md, encoding="utf-8")
@@ -507,32 +584,46 @@ def generate_and_place_images(state: State) -> dict:
     images_dir.mkdir(exist_ok=True)
 
     for spec in image_specs:
+
         placeholder = spec["placeholder"]
         filename = spec["filename"]
         out_path = images_dir / filename
 
-        # generate only if needed
-        if not out_path.exists():
-            try:
+        try:
+            # Generate image only if it doesn't already exist
+            if not out_path.exists():
+                print(f"Generating image: {filename}")
                 img_bytes = _gemini_generate_image_bytes(spec["prompt"])
                 out_path.write_bytes(img_bytes)
-            except Exception as e:
-                # graceful fallback: keep doc usable
-                prompt_block = (
-                    f"> **[IMAGE GENERATION FAILED]** {spec.get('caption','')}\n>\n"
-                    f"> **Alt:** {spec.get('alt','')}\n>\n"
-                    f"> **Prompt:** {spec.get('prompt','')}\n>\n"
-                    f"> **Error:** {e}\n"
-                )
-                md = md.replace(placeholder, prompt_block)
-                continue
 
-        img_md = f"![{spec['alt']}](images/{filename})\n*{spec['caption']}*"
-        md = md.replace(placeholder, img_md)
+            img_md = (
+                f"![{spec['alt']}](images/{filename})\n\n"
+                f"*{spec['caption']}*"
+            )
+
+            md = md.replace(placeholder, img_md)
+
+        except Exception as e:
+
+            print(f"IMAGE ERROR ({filename}): {e}")
+
+            fallback = (
+                f"\n> **Image could not be generated**\n>\n"
+                f"> **Caption:** {spec.get('caption', '')}\n>\n"
+                f"> **Prompt:** `{spec.get('prompt', '')}`\n"
+            )
+
+            md = md.replace(placeholder, fallback)
+
+            # Continue generating remaining images
+            continue
 
     filename = f"{_safe_slug(plan.blog_title)}.md"
     Path(filename).write_text(md, encoding="utf-8")
-    return {"final": md}
+
+    return {
+        "final": md
+    }
 
 # build reducer subgraph
 reducer_graph = StateGraph(State)
@@ -552,14 +643,31 @@ g = StateGraph(State)
 g.add_node("router", router_node)
 g.add_node("research", research_node)
 g.add_node("orchestrator", orchestrator_node)
+g.add_node("rag", rag_node)
 g.add_node("worker", worker_node)
 g.add_node("reducer", reducer_subgraph)
 
-g.add_edge(START, "router")
-g.add_conditional_edges("router", route_next, {"research": "research", "orchestrator": "orchestrator"})
+g.add_edge(START, "rag")
+
+g.add_edge("rag", "router")
+
+g.add_conditional_edges(
+    "router",
+    route_next,
+    {
+        "research": "research",
+        "orchestrator": "orchestrator",
+    },
+)
+
 g.add_edge("research", "orchestrator")
 
-g.add_conditional_edges("orchestrator", fanout, ["worker"])
+g.add_conditional_edges(
+    "orchestrator",
+    fanout,
+    ["worker"],
+)
+
 g.add_edge("worker", "reducer")
 g.add_edge("reducer", END)
 

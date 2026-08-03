@@ -1,14 +1,14 @@
-# Virtual Environment
 venv/
-.venv/
-env/
-
-# Environment Variables (API Keys)
+__pycache__/
 .env
 
-# Python Cache
-__pycache__/
-*.pyc
+vector_store/
+images/
 
-# IDE Settings
-.vscode/
+test_*.py
+list_models.py
+
+introduction_to_django.md
+understanding_django_orm.md
+rag_applications_a_comprehensive_guide.md
+recent_advances_in_rag_technology.md
